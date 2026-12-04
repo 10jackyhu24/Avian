@@ -1,6 +1,6 @@
 # Avian
 
-Clone, build, and deploy the default shared-world multiplayer setup on Windows. Run the commands below in PowerShell.
+Clone, build, and deploy the default three-world multiplayer setup on Windows. Run the commands below in PowerShell.
 
 ## Prerequisites
 
@@ -36,6 +36,8 @@ AVIAN_API_HOST=YOUR_PUBLIC_IP_OR_DOMAIN
 
 Keep the remaining example defaults, including `ROOM_MODE=static` and port `8443`. If reusing an existing database, preserve its credentials.
 
+Static matchmaking assigns each pair to one of three persistent Unity servers, rotating through Caddy's `/game/30080`, `/game/30085`, and `/game/30086` paths. Each pair receives the same endpoint, and later pairs can share the same running world. Keep `STATIC_ROOM_SEED` aligned with `MAP_SEED` in all three Deployments. Ports `30081–30084` are reserved for dynamic rooms.
+
 Edit `network-config.json` to use the same host:
 
 ```json
@@ -70,7 +72,7 @@ curl.exe https://YOUR_PUBLIC_IP_OR_DOMAIN:8443/health
 python export_client_config.py --output Builds/WindowsClient/network-config.json
 ```
 
-The health endpoint should return `ok`; the exporter checks Matchmaker and the game WebSocket path before writing the client config.
+The health endpoint should return `ok`. In static mode, the exporter checks Matchmaker and all three advertised game WebSocket paths before writing the client config.
 
 Run `Builds/WindowsClient/Avian.exe`, or copy the **entire** `Builds/WindowsClient` folder to another computer. Use different accounts, choose **Match**, select characters, and confirm both players enter the world. For Editor testing, open `Assets/Scenes/SampleScene.unity`.
 

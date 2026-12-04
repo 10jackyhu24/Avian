@@ -78,6 +78,11 @@ def get_world_endpoint():
     return os.getenv("WORLD_ENDPOINT", "127.0.0.1:30080")
 
 
+def get_static_world_endpoints():
+    configured_endpoints = os.getenv("STATIC_WORLD_ENDPOINTS", "").split(",")
+    return [endpoint.strip() for endpoint in configured_endpoints if endpoint.strip()] or [get_world_endpoint()]
+
+
 def get_static_room_seed():
     raw_seed = os.getenv("STATIC_ROOM_SEED", "").strip()
     if not raw_seed:
@@ -194,12 +199,14 @@ def get_room_number(room_id):
         )
 
 
-def allocate_static_room_server():
+def allocate_static_room_server(room_id):
+    endpoints = get_static_world_endpoints()
+    server_index = (get_room_number(room_id) - 1) % len(endpoints)
     return RoomServerAllocation(
         room_mode="static",
         status="ready",
-        world_endpoint=get_world_endpoint(),
-        server_name="static-world-server",
+        world_endpoint=endpoints[server_index],
+        server_name=f"static-world-server-{server_index + 1}",
     )
 
 
@@ -267,7 +274,7 @@ def allocate_k8s_room_server(room_id, room_seed):
 
 def allocate_room_server(room_id, room_seed, room_mode):
     if room_mode == "static":
-        return allocate_static_room_server()
+        return allocate_static_room_server(room_id)
 
     if room_mode == "k8s":
         return allocate_k8s_room_server(room_id, room_seed)
@@ -314,12 +321,14 @@ def build_match_payload(room):
 
 def build_diagnostics_payload():
     room_mode = get_room_mode()
+    static_endpoints = get_static_world_endpoints()
     return {
         "room_mode": room_mode,
         "game_transport": get_game_transport(),
         "queue_size": len(queue),
         "room_count": len(rooms_by_id),
-        "static_world_endpoint": get_world_endpoint(),
+        "static_world_endpoint": static_endpoints[0],
+        "static_world_endpoints": static_endpoints,
         "static_room_seed": get_static_room_seed(),
         "room_endpoint_host": get_room_endpoint_host(),
         "room_endpoint_format": f"{get_room_endpoint_host()}:<node_port>",

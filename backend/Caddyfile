@@ -19,7 +19,7 @@ https://{$AVIAN_API_HOST}:{$AVIAN_HTTPS_PORT:8443} {
             disable_tlsalpn_challenge
         }
     }
-    @game path_regexp game ^/game/(3008[0-4])$
+    @game path_regexp game ^/game/(3008[0-6])$
     handle @game {
         rewrite * /
         # The port is a request placeholder; enable upstream TLS in the transport.
