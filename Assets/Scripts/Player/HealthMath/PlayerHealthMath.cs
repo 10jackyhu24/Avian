@@ -8,4 +8,8 @@ public static class PlayerHealthMath {
 
         return Mathf.Max(0f, currentHealth - damage);
     }
+
+    public static float RestoreOnRespawn(float maxHealth) {
+        return maxHealth;
+    }
 }

@@ -1940,18 +1940,13 @@ public class PlayerController : NetworkBehaviour {
 
     // Returns the fraction of this frame that the remaining stamina can fund.
     private float UpdateStaminaOnServer(bool isMoving, float deltaTime) {
-        if (deltaTime <= 0f) return 0f;
-        if (!runRequested) {
-            currentStamina.Value = Mathf.MoveTowards(currentStamina.Value, MaxStamina,
-                MaxStamina * deltaTime / Mathf.Max(0.1f, staminaRecoverySeconds));
-            return 0f;
+        float nextStamina = PlayerVitalsMath.UpdateStamina(
+            currentStamina.Value, MaxStamina, runRequested, isMoving, deltaTime,
+            sprintDurationSeconds, staminaRecoverySeconds, out float sprintFraction);
+        if (nextStamina != currentStamina.Value) {
+            currentStamina.Value = nextStamina;
         }
-        if (!isMoving || currentStamina.Value <= 0f) return 0f;
-
-        float duration = Mathf.Max(0.1f, sprintDurationSeconds);
-        float sprintTime = Mathf.Min(deltaTime, currentStamina.Value / MaxStamina * duration);
-        currentStamina.Value = Mathf.Max(0f, currentStamina.Value - MaxStamina * sprintTime / duration);
-        return sprintTime / deltaTime;
+        return sprintFraction;
     }
 
     private void StopMovementOnServer() {
@@ -2025,7 +2020,7 @@ public class PlayerController : NetworkBehaviour {
         runRequested = false;
         characterController.enabled = true;
 
-        currentHealth.Value = maxHealth;
+        currentHealth.Value = PlayerHealthMath.RestoreOnRespawn(maxHealth);
         currentStamina.Value = MaxStamina;
         respawnCoroutine = null;
     }
