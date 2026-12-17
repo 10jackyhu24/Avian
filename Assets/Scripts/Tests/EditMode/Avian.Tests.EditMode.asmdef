@@ -1,0 +1,20 @@
+{
+    "name": "Avian.Tests.EditMode",
+    "rootNamespace": "",
+    "references": [
+        "Avian.PlayerHealth"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ]
+}

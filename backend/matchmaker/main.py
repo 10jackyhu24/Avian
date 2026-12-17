@@ -1,6 +1,7 @@
 from collections import deque
 from dataclasses import dataclass, asdict
 import asyncio
+from itertools import islice
 import os
 from threading import Lock
 import time
@@ -78,6 +79,11 @@ def get_world_endpoint():
     return os.getenv("WORLD_ENDPOINT", "127.0.0.1:30080")
 
 
+def get_static_world_endpoints():
+    configured_endpoints = os.getenv("STATIC_WORLD_ENDPOINTS", "").split(",")
+    return [endpoint.strip() for endpoint in configured_endpoints if endpoint.strip()] or [get_world_endpoint()]
+
+
 def get_static_room_seed():
     raw_seed = os.getenv("STATIC_ROOM_SEED", "").strip()
     if not raw_seed:
@@ -102,6 +108,13 @@ def get_int_env(name, default_value):
             status_code=500,
             detail=f"{name} must be an integer",
         )
+
+
+def get_players_per_match():
+    players_per_match = get_int_env("PLAYERS_PER_MATCH", 4)
+    if players_per_match < 4:
+        raise HTTPException(status_code=500, detail="PLAYERS_PER_MATCH must be at least 4")
+    return players_per_match
 
 
 def get_room_endpoint_host():
@@ -194,12 +207,14 @@ def get_room_number(room_id):
         )
 
 
-def allocate_static_room_server():
+def allocate_static_room_server(room_id):
+    endpoints = get_static_world_endpoints()
+    server_index = (get_room_number(room_id) - 1) % len(endpoints)
     return RoomServerAllocation(
         room_mode="static",
         status="ready",
-        world_endpoint=get_world_endpoint(),
-        server_name="static-world-server",
+        world_endpoint=endpoints[server_index],
+        server_name=f"static-world-server-{server_index + 1}",
     )
 
 
@@ -267,7 +282,7 @@ def allocate_k8s_room_server(room_id, room_seed):
 
 def allocate_room_server(room_id, room_seed, room_mode):
     if room_mode == "static":
-        return allocate_static_room_server()
+        return allocate_static_room_server(room_id)
 
     if room_mode == "k8s":
         return allocate_k8s_room_server(room_id, room_seed)
@@ -278,7 +293,7 @@ def allocate_room_server(room_id, room_seed, room_mode):
     )
 
 
-def create_match_room(player_a, player_b):
+def create_match_room(players):
     room_id = allocate_room_id()
     room_mode = get_room_mode()
     room_seed = allocate_room_seed(room_id, room_mode)
@@ -290,7 +305,7 @@ def create_match_room(player_a, player_b):
         status=allocation.status,
         seed=room_seed,
         world_endpoint=allocation.world_endpoint,
-        players=[asdict(player_a), asdict(player_b)],
+        players=[asdict(player) for player in players],
         selected_characters={},
         server_name=allocation.server_name,
         node_port=allocation.node_port,
@@ -314,12 +329,15 @@ def build_match_payload(room):
 
 def build_diagnostics_payload():
     room_mode = get_room_mode()
+    static_endpoints = get_static_world_endpoints()
     return {
         "room_mode": room_mode,
         "game_transport": get_game_transport(),
+        "players_per_match": get_players_per_match(),
         "queue_size": len(queue),
         "room_count": len(rooms_by_id),
-        "static_world_endpoint": get_world_endpoint(),
+        "static_world_endpoint": static_endpoints[0],
+        "static_world_endpoints": static_endpoints,
         "static_room_seed": get_static_room_seed(),
         "room_endpoint_host": get_room_endpoint_host(),
         "room_endpoint_format": f"{get_room_endpoint_host()}:<node_port>",
@@ -493,6 +511,7 @@ def room_status(room_id: str):
 
 @app.post("/match/join")
 def join_match(payload: JoinRequest):
+    players_per_match = get_players_per_match()
     with queue_lock:
         # Re-joining should always start a fresh matchmaking attempt.
         matches_by_user_id.pop(payload.user_id, None)
@@ -504,13 +523,21 @@ def join_match(payload: JoinRequest):
         entry = QueueEntry(user_id=payload.user_id, username=payload.username)
         queue.append(entry)
 
-        if len(queue) >= 2:
-            player_a = queue.popleft()
-            player_b = queue.popleft()
-            room = create_match_room(player_a, player_b)
-            matches_by_user_id[player_a.user_id] = room.room_id
-            matches_by_user_id[player_b.user_id] = room.room_id
-            return build_match_payload(room)
+        if len(queue) >= players_per_match:
+            players = list(islice(queue, players_per_match))
+            try:
+                room = create_match_room(players)
+            except Exception:
+                # The joining client receives the error. Keep the other players queued.
+                queue.pop()
+                raise
+
+            for player in players:
+                queue.popleft()
+                matches_by_user_id[player.user_id] = room.room_id
+
+            if payload.user_id in matches_by_user_id:
+                return build_match_payload(room)
 
         return {"status": "queued", "queue_size": len(queue)}
 

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import export_client_config as exporter
 
@@ -39,6 +39,17 @@ class ExportClientConfigTests(unittest.TestCase):
                     [{"room_mode": "static", "static_world_endpoint": "wss://127.0.0.1:8443/game/30080"}],
                 )
             self.assertFalse(output.exists())
+
+    def test_export_checks_each_advertised_static_world(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "network-config.json"
+            endpoints = [f"wss://game.example:8443/game/{port}" for port in (30080, 30085, 30086)]
+            _, websocket = self.run_export(
+                ["--api-url", "https://game.example:8443", "--output", str(output)],
+                [{"room_mode": "static", "static_world_endpoints": endpoints}],
+            )
+            self.assertEqual(websocket.call_args_list, [call(endpoint) for endpoint in endpoints])
+            self.assertTrue(output.is_file())
 
     def test_default_export_uses_the_project_config(self):
         with tempfile.TemporaryDirectory() as directory:
