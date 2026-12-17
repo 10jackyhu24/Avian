@@ -104,23 +104,26 @@ def main():
 
     mode = diagnostics.get("room_mode")
     if mode == "static":
-        game_endpoint = diagnostics.get("static_world_endpoint", "")
+        game_endpoints = diagnostics.get("static_world_endpoints", [diagnostics.get("static_world_endpoint", "")])
     elif mode == "k8s":
-        game_endpoint = diagnostics.get("room_endpoint_example", "")
+        game_endpoints = [diagnostics.get("room_endpoint_example", "")]
     else:
         parser.error(f"Unsupported room mode: {mode}")
 
-    if not isinstance(game_endpoint, str) or is_local_only(game_endpoint):
-        parser.error(
-            f"Game endpoint {game_endpoint!r} is invalid or local-only. "
-            "Set a reachable WSS game endpoint in backend/.env and recreate avian-matchmaker first."
-        )
+    if not isinstance(game_endpoints, list) or not game_endpoints:
+        parser.error("Matchmaking diagnostics did not provide any game endpoints.")
 
-    if game_endpoint.startswith(("wss://", "ws://")):
-        try:
-            check_websocket(game_endpoint)
-        except (OSError, ValueError, http.client.HTTPException) as error:
-            parser.error(f"Cannot connect to the game WebSocket: {error}")
+    for endpoint in game_endpoints:
+        if not isinstance(endpoint, str) or is_local_only(endpoint):
+            parser.error(
+                f"Game endpoint {endpoint!r} is invalid or local-only. "
+                "Set a reachable WSS game endpoint in backend/.env and recreate avian-matchmaker first."
+            )
+        if endpoint.startswith(("wss://", "ws://")):
+            try:
+                check_websocket(endpoint)
+            except (OSError, ValueError, http.client.HTTPException) as error:
+                parser.error(f"Cannot connect to the game WebSocket at {endpoint}: {error}")
 
     output = Path(args.output).expanduser()
     if not output.is_absolute():
@@ -130,7 +133,8 @@ def main():
 
     output.write_text(json.dumps({"apiBaseUrl": api_base_url}, indent=2) + "\n", encoding="utf-8")
     print(f"Client config written to {output}")
-    print(f"Game endpoint: {game_endpoint}")
+    for endpoint in game_endpoints:
+        print(f"Game endpoint: {endpoint}")
     print("HTTPS and WebSocket checks do not verify Netcode/player spawning; test a match from another computer.")
 
 

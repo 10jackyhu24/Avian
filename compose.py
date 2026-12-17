@@ -17,8 +17,8 @@ K8S_COMMANDS = [
     ["kind", "export", "kubeconfig", "--name", "avian-cluster"],
     ["kind", "load", "docker-image", "avian-dedicated-server:v1", "--name", "avian-cluster"],
     ["kubectl", "apply", "-f", "backend/avian-cluster.yaml"],
-    ["kubectl", "rollout", "restart", "deployment/avian-rooms-pool-deployment"],
-    ["kubectl", "rollout", "status", "deployment/avian-rooms-pool-deployment", "--timeout=180s"]
+    ["kubectl", "rollout", "restart", "deployment", "-l", "avian-room-mode=static"],
+    ["kubectl", "rollout", "status", "deployment", "-l", "avian-room-mode=static", "--timeout=180s"]
 ]
 
 
@@ -97,7 +97,7 @@ def main():
             run_commands([["kind", "create", "cluster", "--config", "backend/kind-config.yaml"]], "Create Kind cluster")
         run_commands(K8S_COMMANDS[:3], "Build and load Kubernetes server image")
         try:
-            # The static Deployment is in default; dynamic Jobs may use another namespace.
+            # The static Deployments are in default; dynamic Jobs may use another namespace.
             for target in sorted({"default", namespace}):
                 install_game_tls_secret(certificates.directory, target)
         except (subprocess.CalledProcessError, FileNotFoundError) as error:
@@ -112,6 +112,11 @@ def main():
             command = DOCKER_COMMANDS[0][:6] + ["up", "-d", "--no-deps", "--force-recreate",
                                                 "avian-lobby", "avian-matchmaker", "avian-caddy"]
             run_commands([command], "Reload renewed TLS certificates")
+        else:
+            # Compose can reuse Caddy even when its bind-mounted routes changed.
+            command = DOCKER_COMMANDS[0][:6] + ["exec", "-T", "avian-caddy", "caddy", "reload",
+                                                "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+            run_commands([command], "Reload Caddy routes")
 
 if __name__ == "__main__":
     main()
