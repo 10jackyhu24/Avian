@@ -11,6 +11,8 @@ public class PlayerHealthNetworkVariableTests {
     private GameObject networkManagerObject;
     private GameObject playerObject;
     private GameObject cureObject;
+    private GameObject zoneObject;
+    private GameObject singlePlayerMatchObject;
     private NetworkManager networkManager;
 
     [Test]
@@ -176,7 +178,107 @@ public class PlayerHealthNetworkVariableTests {
         Assert.That(health.Value, Is.EqualTo(0f), "Damage after death should not change health.");
     }
 
-    private IEnumerator CreateServerPlayer() {
+    [UnityTest]
+    public IEnumerator ServerRespawn_UsesLatestSafeZoneAfterDeathDelay() {
+        yield return CreateServerPlayer(true);
+        Component player = playerObject.GetComponent(Type.GetType("PlayerController, Assembly-CSharp"));
+        Vector3 originalSpawn = new Vector3(0f, 5f, 400f);
+        player.GetType().GetMethod("SetSpawnPositionOnServer").Invoke(player, new object[] { originalSpawn });
+        player.GetType().GetField("respawnDelaySeconds", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(player, 0.05f);
+        Component zone = CreateServerZone();
+
+        player.GetType().GetMethod("TakeDamageFromEnemy").Invoke(player, new object[] { 100f });
+        Assert.That((float)player.GetType().GetProperty("CurrentHealth").GetValue(player), Is.Zero);
+
+        // Advance from the initial circle to the final, shifted circle while dead.
+        NetworkVariable<float> elapsed = (NetworkVariable<float>)zone.GetType()
+            .GetField("elapsedTime", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(zone);
+        elapsed.Value = 480f;
+        object[] snapshotArguments = { null };
+        Assert.That((bool)zone.GetType().GetMethod("TryGetSnapshot").Invoke(zone, snapshotArguments), Is.True);
+        object snapshot = snapshotArguments[0];
+        MethodInfo isOutside = snapshot.GetType().GetMethod("IsOutside");
+        Assert.That((bool)isOutside.Invoke(snapshot, new object[] { originalSpawn }), Is.True);
+
+        float deadline = Time.realtimeSinceStartup + 2f;
+        while ((float)player.GetType().GetProperty("CurrentHealth").GetValue(player) <= 0f &&
+               Time.realtimeSinceStartup < deadline) yield return null;
+
+        Assert.That((float)player.GetType().GetProperty("CurrentHealth").GetValue(player), Is.EqualTo(100f));
+        Assert.That((bool)isOutside.Invoke(snapshot, new object[] { playerObject.transform.position }), Is.False,
+            "Respawning must use the zone at revival time, not the one at death.");
+        Vector2 center = (Vector2)snapshot.GetType().GetField("Center").GetValue(snapshot);
+        float radius = (float)snapshot.GetType().GetField("Radius").GetValue(snapshot);
+        Vector3 position = playerObject.transform.position;
+        Assert.That(Vector2.Distance(new Vector2(position.x, position.z), center), Is.LessThan(radius - 1f),
+            "A revived player should have room before the moving boundary reaches them.");
+    }
+
+    [UnityTest]
+    public IEnumerator ServerRespawn_WithoutInitializedZoneKeepsAssignedSpawn() {
+        yield return CreateServerPlayer();
+        Component player = playerObject.GetComponent(Type.GetType("PlayerController, Assembly-CSharp"));
+        Vector3 originalSpawn = new Vector3(12f, 5f, 24f);
+        player.GetType().GetMethod("SetSpawnPositionOnServer").Invoke(player, new object[] { originalSpawn });
+        player.GetType().GetField("respawnDelaySeconds", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(player, 0f);
+        CreateServerZone(false);
+
+        player.GetType().GetMethod("TakeDamageFromEnemy").Invoke(player, new object[] { 100f });
+        float deadline = Time.realtimeSinceStartup + 2f;
+        while ((float)player.GetType().GetProperty("CurrentHealth").GetValue(player) <= 0f &&
+               Time.realtimeSinceStartup < deadline) yield return null;
+
+        Assert.That((float)player.GetType().GetProperty("CurrentHealth").GetValue(player), Is.EqualTo(100f));
+        Assert.That(playerObject.transform.position.x, Is.EqualTo(originalSpawn.x).Within(0.001f));
+        Assert.That(playerObject.transform.position.z, Is.EqualTo(originalSpawn.z).Within(0.001f));
+    }
+
+    [UnityTest]
+    public IEnumerator ServerRespawn_PreservesSinglePlayerOutskirtPosition() {
+        yield return CreateServerPlayer();
+        Component player = playerObject.GetComponent(Type.GetType("PlayerController, Assembly-CSharp"));
+        player.GetType().GetField("respawnDelaySeconds", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(player, 0f);
+        CreateServerZone();
+        singlePlayerMatchObject = new GameObject("Test Single Player Match");
+        Type matchType = Type.GetType("SinglePlayerMatchController, Assembly-CSharp");
+        Component match = singlePlayerMatchObject.AddComponent(matchType);
+        ((MonoBehaviour)match).enabled = false;
+        matchType.GetField("initialized", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(match, true);
+        Vector3 outskirtSpawn = new Vector3(600f, 5f, 600f);
+
+        yield return (IEnumerator)player.GetType()
+            .GetMethod("RespawnAfterDelay", BindingFlags.Instance | BindingFlags.NonPublic)
+            .Invoke(player, new object[] { outskirtSpawn });
+
+        Assert.That(playerObject.transform.position.x, Is.EqualTo(outskirtSpawn.x).Within(0.001f));
+        Assert.That(playerObject.transform.position.z, Is.EqualTo(outskirtSpawn.z).Within(0.001f));
+    }
+
+    private Component CreateServerZone(bool initialized = true) {
+        Type zoneType = Type.GetType("ZoneManager, Assembly-CSharp");
+        zoneObject = new GameObject("Test Safe Zone");
+        NetworkObject networkObject = zoneObject.AddComponent<NetworkObject>();
+        Component zone = zoneObject.AddComponent(zoneType);
+        ((MonoBehaviour)zone).enabled = false;
+        networkObject.Spawn();
+        if (initialized) {
+            Type sessionType = Type.GetType("ZoneSession, Assembly-CSharp");
+            object session = Activator.CreateInstance(sessionType);
+            sessionType.GetField("Seed").SetValue(session, 100000);
+            sessionType.GetField("Center").SetValue(session, Vector2.zero);
+            sessionType.GetField("InitialRadius").SetValue(session, 500f);
+            sessionType.GetField("FinalRadius").SetValue(session, 25f);
+            sessionType.GetField("Duration").SetValue(session, 480f);
+            object variable = zoneType.GetField("session", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(zone);
+            variable.GetType().GetProperty("Value").SetValue(variable, session);
+        }
+        return zone;
+    }
+
+    private IEnumerator CreateServerPlayer(bool withNetworkTransform = false) {
         Assert.That(NetworkManager.Singleton, Is.Null, "This test needs an empty PlayMode scene without a running NetworkManager.");
 
         networkManagerObject = new GameObject("Test NetworkManager");
@@ -199,6 +301,9 @@ public class PlayerHealthNetworkVariableTests {
         NetworkObject networkObject = playerObject.AddComponent<NetworkObject>();
         playerObject.AddComponent<CharacterController>();
         Component player = playerObject.AddComponent(playerType);
+        if (withNetworkTransform) {
+            playerObject.AddComponent<Unity.Netcode.Components.NetworkTransform>();
+        }
         networkObject.Spawn();
 
         Assert.That(networkObject.IsSpawned, Is.True);
@@ -217,6 +322,12 @@ public class PlayerHealthNetworkVariableTests {
 
         if (cureObject != null) {
             UnityEngine.Object.Destroy(cureObject);
+        }
+        if (zoneObject != null) {
+            UnityEngine.Object.Destroy(zoneObject);
+        }
+        if (singlePlayerMatchObject != null) {
+            UnityEngine.Object.Destroy(singlePlayerMatchObject);
         }
         Type.GetType("DroppedItemRegistry, Assembly-CSharp").GetMethod("Reset").Invoke(null, null);
 

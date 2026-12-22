@@ -1,4 +1,5 @@
 using Unity.Netcode;
+using Unity.Netcode.Components;
 using Unity.Collections;
 using UnityEngine;
 using System.Collections;
@@ -2033,15 +2034,24 @@ public class PlayerController : NetworkBehaviour {
     private IEnumerator RespawnAfterDelay(Vector3 respawnPosition) {
         yield return new WaitForSeconds(respawnDelaySeconds);
 
-        if (SinglePlayerMatchController.Instance != null &&
-            SinglePlayerMatchController.Instance.ControlsRespawning &&
-            SinglePlayerMatchController.Instance.IsMatchOver) {
-            respawnCoroutine = null;
-            yield break;
+        SinglePlayerMatchController matchController = SinglePlayerMatchController.Instance;
+        if (matchController != null && matchController.ControlsRespawning) {
+            if (matchController.IsMatchOver) {
+                respawnCoroutine = null;
+                yield break;
+            }
+        } else if (ZoneManager.Instance != null &&
+                   ZoneManager.Instance.TryGetSnapshot(out ZoneSnapshot snapshot)) {
+            // Sample after the delay: the zone can shrink and move while dead.
+            respawnPosition = snapshot.GetRespawnPosition(respawnPosition);
         }
 
         characterController.enabled = false;
-        transform.position = respawnPosition;
+        if (TryGetComponent(out NetworkTransform networkTransform) && networkTransform.IsSpawned) {
+            networkTransform.Teleport(respawnPosition, transform.rotation, transform.localScale);
+        } else {
+            transform.position = respawnPosition;
+        }
         verticalVelocity = 0f;
         moveInputX = 0f;
         moveInputZ = 0f;

@@ -19,6 +19,13 @@ public struct ZoneSnapshot {
     public bool IsOutside(Vector3 position) {
         return (new Vector2(position.x, position.z) - Center).sqrMagnitude > Radius * Radius;
     }
+
+    public Vector3 GetRespawnPosition(Vector3 preferredPosition) {
+        // Leave room for the boundary to move after the player returns to life.
+        Vector2 offset = new Vector2(preferredPosition.x, preferredPosition.z) - Center;
+        offset = Vector2.ClampMagnitude(offset, Mathf.Max(0f, Radius) * 0.8f);
+        return new Vector3(Center.x + offset.x, preferredPosition.y, Center.y + offset.y);
+    }
 }
 
 // Pure timeline shared by the server, clients, world overlay and minimap.
