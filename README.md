@@ -36,7 +36,7 @@ AVIAN_API_HOST=YOUR_PUBLIC_IP_OR_DOMAIN
 
 Keep the remaining example defaults, including `ROOM_MODE=static` and port `8443`. If reusing an existing database, preserve its credentials.
 
-Set `PLAYERS_PER_MATCH` in `backend/.env` to change how many distinct accounts must queue before a match forms. The default is `4`, and larger groups are supported in both room modes. All members must finish character selection before entering the game. Recreate the Matchmaker container to apply a configuration change.
+Use the slider next to **Match** to choose a group of 2, 3, or 4 players. Each group size has its own queue in both room modes, and all members must finish character selection before entering the game. `PLAYERS_PER_MATCH` in `backend/.env` remains the fallback for clients that join without a group size. It defaults to `4` and supports larger groups. Recreate the Matchmaker container to apply a configuration change.
 
 Static matchmaking assigns each group to one of three persistent Unity servers, rotating through Caddy's `/game/30080`, `/game/30085`, and `/game/30086` paths. Each group receives the same endpoint, and later groups can share the same running world. Keep `STATIC_ROOM_SEED` aligned with `MAP_SEED` in all three Deployments. Ports `30081–30084` are reserved for dynamic rooms.
 
@@ -76,6 +76,6 @@ python export_client_config.py --output Builds/WindowsClient/network-config.json
 
 The health endpoint should return `ok`. In static mode, the exporter checks Matchmaker and all three advertised game WebSocket paths before writing the client config.
 
-Run `Builds/WindowsClient/Avian.exe`, or copy the **entire** `Builds/WindowsClient` folder to another computer. Use enough distinct accounts to reach `PLAYERS_PER_MATCH`, choose **Match**, select characters, and confirm that the group enters the same world. For Editor testing, open `Assets/Scenes/SampleScene.unity`.
+Run `Builds/WindowsClient/Avian.exe`, or copy the **entire** `Builds/WindowsClient` folder to another computer. Use distinct accounts to select the same group size, choose **Match**, select characters, and confirm that the group enters the same world. For Editor testing, open `Assets/Scenes/SampleScene.unity`.
 
 Keep `backend/.env` and `backend/.tls/` private and out of Git/client builds. Internal certificates expire after 90 days; see [TLS renewal instructions](backend/tls/README.md).

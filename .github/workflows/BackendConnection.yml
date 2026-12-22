@@ -3,6 +3,7 @@ name: Backend connection test
 on:
   push:
     paths:
+      #後端相關
       - "backend/lobby/**"
       - "backend/Caddyfile"
       - "backend/docker-compose.yaml"
@@ -10,6 +11,7 @@ on:
       - "tests/backend_api.py"
       - "tests/README-backend.md"
       - ".github/workflows/BackendConnection.yml"
+  #同上
   pull_request:
     paths:
       - "backend/lobby/**"

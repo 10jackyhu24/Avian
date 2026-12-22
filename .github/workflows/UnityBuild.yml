@@ -45,23 +45,6 @@ jobs:
             echo "::error::UNITY_LICENSE is set, but UNITY_EMAIL or UNITY_PASSWORD is missing. GameCI needs all three for Personal license activation."
             exit 1
           fi
-        # run: | 底下是Bash 指令
-
-        # 以下為Bash條件語法
-        # if [[ conditions ]]
-        # then
-        #    code
-        # elif [[ conditions ]]
-        # then
-        #    code
-        # else
-        #    code
-        # fi
-
-        # [[ 條件 ]], -z "$Variable" => Variable 是 空字串 成立, -n "$Variable" 不是空字串成立
-        
-        # echo "" github action 的報錯訊息，算是一種Log
-        # exit 1 已失敗退出
 
       - name: Run PlayMode & EditMode Tests
         uses: game-ci/unity-test-runner@v4.3.2

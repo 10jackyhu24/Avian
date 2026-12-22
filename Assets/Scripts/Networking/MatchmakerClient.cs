@@ -8,6 +8,8 @@ public class MatchmakerClient : MonoBehaviour {
     public class JoinRequest {
         public int user_id;
         public string username;
+        public int party_size;
+        public bool replace_queued_request;
     }
 
     [Serializable]
@@ -28,6 +30,7 @@ public class MatchmakerClient : MonoBehaviour {
         public string world_endpoint;
         public int seed;
         public PlayerEntry[] players;
+        public int party_size;
         public int queue_size;
         public int queue_position;
     }
@@ -52,11 +55,13 @@ public class MatchmakerClient : MonoBehaviour {
     public Coroutine JoinQueue(
         int userId,
         string username,
+        int partySize,
+        bool replaceQueuedRequest,
         Action<MatchResponse> onMatched,
         Action<MatchResponse> onQueued,
         Action<string> onError
     ) {
-        return StartCoroutine(JoinQueueRoutine(userId, username, onMatched, onQueued, onError));
+        return StartCoroutine(JoinQueueRoutine(userId, username, partySize, replaceQueuedRequest, onMatched, onQueued, onError));
     }
 
     public Coroutine PollStatus(int userId, Action<MatchResponse> onMatched, Action<MatchResponse> onQueued, Action<string> onError) {
@@ -91,12 +96,19 @@ public class MatchmakerClient : MonoBehaviour {
     private IEnumerator JoinQueueRoutine(
         int userId,
         string username,
+        int partySize,
+        bool replaceQueuedRequest,
         Action<MatchResponse> onMatched,
         Action<MatchResponse> onQueued,
         Action<string> onError
     ) {
         string url = $"{URL.BaseUrl}{URL.MatchJoinPath}";
-        JoinRequest body = new JoinRequest { user_id = userId, username = username };
+        JoinRequest body = new JoinRequest {
+            user_id = userId,
+            username = username,
+            party_size = partySize,
+            replace_queued_request = replaceQueuedRequest,
+        };
         string json = JsonUtility.ToJson(body);
 
         using UnityWebRequest request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST);

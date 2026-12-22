@@ -18,6 +18,11 @@ public class MatchmakingMenu : MonoBehaviour {
     private NetworkTransport observedTransport;
     private bool hasEnteredMatchWorld;
     private bool applicationQuitting;
+    private Coroutine matchQueueRoutine;
+    private bool joiningQueue;
+    private int queuedPartySize;
+
+    public int SelectedPartySize { get; set; } = 4;
 
     [SerializeField, Min(1f)] private float connectionTimeoutSeconds = 30f;
 
@@ -45,6 +50,9 @@ public class MatchmakingMenu : MonoBehaviour {
     }
 
     public void Matchmaking() {
+        if (joiningQueue) {
+            return;
+        }
         if (backendAuthClient == null || string.IsNullOrWhiteSpace(backendAuthClient.SessionToken)) {
             // SetStatus(MatchmakingStatusText, "Please log in first.");
             return;
@@ -55,82 +63,74 @@ public class MatchmakingMenu : MonoBehaviour {
             return;
         }
 
-        StartCoroutine(JoinAndWait());
+        bool replaceQueuedRequest = matchQueueRoutine != null;
+        if (replaceQueuedRequest) {
+            if (SelectedPartySize == queuedPartySize) {
+                return;
+            }
+            StopCoroutine(matchQueueRoutine);
+        }
+        queuedPartySize = SelectedPartySize;
+        matchQueueRoutine = StartCoroutine(JoinAndWait(queuedPartySize, replaceQueuedRequest));
     }
 
-    private IEnumerator JoinAndWait() {
+    private IEnumerator JoinAndWait(int partySize, bool replaceQueuedRequest) {
+        joiningQueue = true;
+        SetStatus(inQueueText, string.Empty);
         SetStatus(MatchmakingStatusText, "Joining queue...");
 
+        int userId = backendAuthClient.GetCachedUserId();
         bool requestDone = false;
         string errorMessage = null;
         MatchmakerClient.MatchResponse latestResponse = null;
 
+        void ReceiveResponse(MatchmakerClient.MatchResponse response) {
+            latestResponse = response;
+            requestDone = true;
+        }
+
+        void ReceiveError(string error) {
+            errorMessage = error;
+            requestDone = true;
+        }
+
         matchmakerClient.JoinQueue(
-            backendAuthClient.GetCachedUserId(),
+            userId,
             backendAuthClient.GetCachedUsername(),
-            response => {
-                latestResponse = response;
-                requestDone = true;
-            },
-            response => {
-                latestResponse = response;
-                requestDone = true;
-            },
-            error => {
-                errorMessage = error;
-                requestDone = true;
-            }
+            partySize,
+            replaceQueuedRequest,
+            ReceiveResponse,
+            ReceiveResponse,
+            ReceiveError
         );
 
         yield return new WaitUntil(() => requestDone);
+        joiningQueue = false;
 
-        if (!string.IsNullOrWhiteSpace(errorMessage)) {
-            SetStatus(MatchmakingStatusText, errorMessage);
-            yield break;
+        if (latestResponse?.status == "queued") {
+            SetStatus(MatchmakingStatusText, "Matching...");
         }
-
-        if (latestResponse != null && latestResponse.status == "matched") {
-            EnterWorld(latestResponse);
-            yield break;
-        }
-
-        SetStatus(MatchmakingStatusText, "Matching...");
-
-        while (true) {
+        while (errorMessage == null && latestResponse?.status == "queued") {
+            string progress = latestResponse.party_size > 0
+                ? $"Waiting for players: {latestResponse.queue_size}/{latestResponse.party_size}"
+                : $"In queue: {latestResponse.queue_size}";
+            SetStatus(inQueueText, progress);
             yield return new WaitForSeconds(pollIntervalSeconds);
 
-            bool pollDone = false;
-            errorMessage = null;
+            requestDone = false;
+            matchmakerClient.PollStatus(userId, ReceiveResponse, ReceiveResponse, ReceiveError);
+            yield return new WaitUntil(() => requestDone);
+        }
 
-            matchmakerClient.PollStatus(
-                backendAuthClient.GetCachedUserId(),
-                response => {
-                    latestResponse = response;
-                    pollDone = true;
-                },
-                response => {
-                    latestResponse = response;
-                    pollDone = true;
-                },
-                error => {
-                    errorMessage = error;
-                    pollDone = true;
-                }
-            );
-
-            yield return new WaitUntil(() => pollDone);
-
-            if (!string.IsNullOrWhiteSpace(errorMessage)) {
-                SetStatus(MatchmakingStatusText, errorMessage);
-                yield break;
-            }
-
-            if (latestResponse != null && latestResponse.status == "matched") {
-                EnterWorld(latestResponse);
-                yield break;
-            }
-
-            SetStatus(inQueueText, $"Matching Player: {latestResponse?.queue_position ?? 1}");
+        matchQueueRoutine = null;
+        if (errorMessage != null) {
+            SetStatus(MatchmakingStatusText, errorMessage);
+        } else if (latestResponse?.status == "matched") {
+            SetStatus(inQueueText, string.Empty);
+            SetStatus(MatchmakingStatusText, "Match found.");
+            EnterWorld(latestResponse);
+        } else {
+            SetStatus(MatchmakingStatusText, "Unexpected matchmaking response.");
         }
     }
 

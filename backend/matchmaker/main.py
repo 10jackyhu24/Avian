@@ -1,7 +1,6 @@
 from collections import deque
 from dataclasses import dataclass, asdict
 import asyncio
-from itertools import islice
 import os
 from threading import Lock
 import time
@@ -15,6 +14,8 @@ app = FastAPI(title="Avian Matchmaker", version="1.0.0")
 class JoinRequest(BaseModel):
     user_id: int = Field(gt=0)
     username: str = Field(min_length=1, max_length=32)
+    party_size: int | None = Field(default=None, ge=2, le=4, strict=True)
+    replace_queued_request: bool = False
 
 
 class CharacterSelectionRequest(BaseModel):
@@ -30,6 +31,7 @@ class CharacterSelectionCancelRequest(BaseModel):
 class QueueEntry:
     user_id: int
     username: str
+    party_size: int
 
 
 @dataclass
@@ -305,7 +307,7 @@ def create_match_room(players):
         status=allocation.status,
         seed=room_seed,
         world_endpoint=allocation.world_endpoint,
-        players=[asdict(player) for player in players],
+        players=[{"user_id": player.user_id, "username": player.username} for player in players],
         selected_characters={},
         server_name=allocation.server_name,
         node_port=allocation.node_port,
@@ -322,8 +324,22 @@ def build_match_payload(room):
         "room_id": room.room_id,
         "seed": room.seed,
         "players": room.players,
+        "party_size": len(room.players),
         "world_endpoint": room.world_endpoint,
         "selected_characters": room.selected_characters,
+    }
+
+
+def get_party_queue(party_size):
+    return [entry for entry in queue if entry.party_size == party_size]
+
+
+def build_queued_payload(entry, party_queue):
+    return {
+        "status": "queued",
+        "party_size": entry.party_size,
+        "queue_size": len(party_queue),
+        "queue_position": party_queue.index(entry) + 1,
     }
 
 
@@ -426,7 +442,9 @@ def remove_room_from_memory(room_id):
         return
 
     for player in room.players:
-        matches_by_user_id.pop(player["user_id"], None)
+        user_id = player["user_id"]
+        if matches_by_user_id.get(user_id) == room_id:
+            matches_by_user_id.pop(user_id)
 
 
 @app.on_event("startup")
@@ -511,20 +529,23 @@ def room_status(room_id: str):
 
 @app.post("/match/join")
 def join_match(payload: JoinRequest):
-    players_per_match = get_players_per_match()
+    party_size = payload.party_size if payload.party_size is not None else get_players_per_match()
     with queue_lock:
-        # Re-joining should always start a fresh matchmaking attempt.
+        if payload.replace_queued_request and payload.user_id in matches_by_user_id:
+            return build_match_payload(get_match_for_user(payload.user_id))
+
         matches_by_user_id.pop(payload.user_id, None)
 
         # Remove any stale queue entry for the same user before re-adding.
         global queue
         queue = deque(entry for entry in queue if entry.user_id != payload.user_id)
 
-        entry = QueueEntry(user_id=payload.user_id, username=payload.username)
+        entry = QueueEntry(user_id=payload.user_id, username=payload.username, party_size=party_size)
         queue.append(entry)
 
-        if len(queue) >= players_per_match:
-            players = list(islice(queue, players_per_match))
+        party_queue = get_party_queue(party_size)
+        if len(party_queue) >= party_size:
+            players = party_queue[:party_size]
             try:
                 room = create_match_room(players)
             except Exception:
@@ -532,14 +553,17 @@ def join_match(payload: JoinRequest):
                 queue.pop()
                 raise
 
+            matched_user_ids = {player.user_id for player in players}
+            queue = deque(entry for entry in queue if entry.user_id not in matched_user_ids)
             for player in players:
-                queue.popleft()
                 matches_by_user_id[player.user_id] = room.room_id
 
             if payload.user_id in matches_by_user_id:
                 return build_match_payload(room)
 
-        return {"status": "queued", "queue_size": len(queue)}
+            party_queue = party_queue[party_size:]
+
+        return build_queued_payload(entry, party_queue)
 
 
 @app.get("/match/status/{user_id}")
@@ -548,13 +572,9 @@ def match_status(user_id: int):
         if user_id in matches_by_user_id:
             return build_match_payload(get_match_for_user(user_id))
 
-        for position, entry in enumerate(queue, start=1):
+        for entry in queue:
             if entry.user_id == user_id:
-                return {
-                    "status": "queued",
-                    "queue_size": len(queue),
-                    "queue_position": position,
-                }
+                return build_queued_payload(entry, get_party_queue(entry.party_size))
 
     raise HTTPException(status_code=404, detail="Match request not found")
 
